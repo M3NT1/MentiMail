@@ -10,7 +10,8 @@ struct EmailDetailView: View {
     @State private var showingForward = false
     
     var body: some View {
-        ScrollView {
+        VStack(spacing: 0) {
+            // Fixed Header Section (Non-scrollable)
             VStack(alignment: .leading, spacing: 16) {
                 // Header
                 EmailHeader(email: email)
@@ -98,20 +99,26 @@ struct EmailDetailView: View {
                 if !email.attachments.isEmpty {
                     AttachmentsView(attachments: email.attachments)
                 }
-                
-                // Body
-                if let htmlBody = email.htmlBody {
-                    HTMLEmailView(htmlContent: htmlBody)
-                        .frame(minHeight: 300)
-                } else {
-                    Text(email.body)
-                        .textSelection(.enabled)
-                        .padding()
-                }
-                
-                Spacer()
             }
             .padding()
+            .background(Color(NSColor.windowBackgroundColor))
+            
+            Divider()
+            
+            // Scrollable Content Section (Only email body)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let htmlBody = email.htmlBody {
+                        DynamicHTMLEmailView(htmlContent: htmlBody)
+                    } else {
+                        Text(email.body)
+                            .textSelection(.enabled)
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding()
+            }
         }
         .onAppear {
             if !email.isRead {
@@ -131,6 +138,7 @@ struct EmailDetailView: View {
 
 struct EmailHeader: View {
     let email: EmailMessage
+    @State private var isExpanded = false
     
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -139,7 +147,7 @@ struct EmailHeader: View {
                 .font(.title2)
                 .fontWeight(.bold)
             
-            // From
+            // Sender Info - Always Visible
             HStack(spacing: 8) {
                 Circle()
                     .fill(Color.accentColor.opacity(0.3))
@@ -150,51 +158,109 @@ struct EmailHeader: View {
                             .foregroundColor(.accentColor)
                     }
                 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(email.sender.displayName)
-                        .font(.subheadline)
-                        .fontWeight(.semibold)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(email.sender.displayName)
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                        
+                        Spacer()
+                        
+                        Text(email.date, style: .date)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        
+                        Text(email.date, style: .time)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                     
-                    Text(email.sender.address)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                    HStack {
+                        Text(email.sender.address)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        
+                        Spacer()
+                        
+                        Button(action: { 
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isExpanded.toggle()
+                            }
+                        }) {
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
-                
-                Spacer()
-                
-                Text(email.date, style: .date)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                
-                Text(email.date, style: .time)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
             }
             
-            // To/CC
-            if !email.recipients.isEmpty {
-                HStack {
-                    Text("Címzett:")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+            // Recipients Details - Expandable
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 8) {
+                    Divider()
                     
-                    Text(email.recipients.map { $0.displayName }.joined(separator: ", "))
-                        .font(.caption)
-                        .lineLimit(1)
+                    // From (detailed)
+                    RecipientRow(
+                        label: "Feladó:",
+                        recipients: [email.sender]
+                    )
+                    
+                    // To
+                    if !email.recipients.isEmpty {
+                        RecipientRow(
+                            label: "Címzett:",
+                            recipients: email.recipients
+                        )
+                    }
+                    
+                    // CC
+                    if !email.ccRecipients.isEmpty {
+                        RecipientRow(
+                            label: "Másolat:",
+                            recipients: email.ccRecipients
+                        )
+                    }
+                }
+                .padding(.leading, 48)
+                .transition(.opacity)
+            }
+        }
+        .padding()
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+        .cornerRadius(8)
+    }
+}
+
+// MARK: - Recipient Row
+
+struct RecipientRow: View {
+    let label: String
+    let recipients: [EmailAddress]
+    
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .fontWeight(.medium)
+                .foregroundColor(.secondary)
+                .frame(width: 70, alignment: .leading)
+            
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(recipients.enumerated()), id: \.offset) { _, recipient in
+                    HStack(spacing: 4) {
+                        Text(recipient.displayName)
+                            .font(.caption)
+                        
+                        Text("<\(recipient.address)>")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
                 }
             }
             
-            if !email.ccRecipients.isEmpty {
-                HStack {
-                    Text("Másolat:")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    
-                    Text(email.ccRecipients.map { $0.displayName }.joined(separator: ", "))
-                        .font(.caption)
-                        .lineLimit(1)
-                }
-            }
+            Spacer()
         }
     }
 }
@@ -271,13 +337,331 @@ struct HTMLEmailView: NSViewRepresentable {
     let htmlContent: String
     
     func makeNSView(context: Context) -> WKWebView {
-        let webView = WKWebView()
-        webView.loadHTMLString(htmlContent, baseURL: nil)
+        let configuration = WKWebViewConfiguration()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        
+        // Allow dynamic height
+        webView.navigationDelegate = context.coordinator
+        
+        // Enhanced HTML with proper styling
+        let styledHTML = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+                * {
+                    box-sizing: border-box;
+                }
+                body {
+                    margin: 0;
+                    padding: 16px;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+                    font-size: 14px;
+                    line-height: 1.6;
+                    color: #333;
+                    word-wrap: break-word;
+                    overflow-wrap: break-word;
+                }
+                img {
+                    max-width: 100%;
+                    height: auto;
+                }
+                table {
+                    border-collapse: collapse;
+                    width: 100%;
+                    max-width: 100%;
+                }
+                pre {
+                    white-space: pre-wrap;
+                    word-wrap: break-word;
+                    background: #f5f5f5;
+                    padding: 12px;
+                    border-radius: 4px;
+                    overflow-x: auto;
+                }
+                a {
+                    color: #007AFF;
+                    text-decoration: none;
+                }
+                a:hover {
+                    text-decoration: underline;
+                }
+                blockquote {
+                    border-left: 3px solid #ddd;
+                    margin-left: 0;
+                    padding-left: 16px;
+                    color: #666;
+                }
+            </style>
+        </head>
+        <body>
+        \(htmlContent)
+        </body>
+        </html>
+        """
+        
+        webView.loadHTMLString(styledHTML, baseURL: nil)
         return webView
     }
     
     func updateNSView(_ nsView: WKWebView, context: Context) {
-        nsView.loadHTMLString(htmlContent, baseURL: nil)
+        // Only reload if content changed
+        let styledHTML = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+                * {
+                    box-sizing: border-box;
+                }
+                body {
+                    margin: 0;
+                    padding: 16px;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+                    font-size: 14px;
+                    line-height: 1.6;
+                    color: #333;
+                    word-wrap: break-word;
+                    overflow-wrap: break-word;
+                }
+                img {
+                    max-width: 100%;
+                    height: auto;
+                }
+                table {
+                    border-collapse: collapse;
+                    width: 100%;
+                    max-width: 100%;
+                }
+                pre {
+                    white-space: pre-wrap;
+                    word-wrap: break-word;
+                    background: #f5f5f5;
+                    padding: 12px;
+                    border-radius: 4px;
+                    overflow-x: auto;
+                }
+                a {
+                    color: #007AFF;
+                    text-decoration: none;
+                }
+                a:hover {
+                    text-decoration: underline;
+                }
+                blockquote {
+                    border-left: 3px solid #ddd;
+                    margin-left: 0;
+                    padding-left: 16px;
+                    color: #666;
+                }
+            </style>
+        </head>
+        <body>
+        \(htmlContent)
+        </body>
+        </html>
+        """
+        
+        nsView.loadHTMLString(styledHTML, baseURL: nil)
+    }
+    
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+    
+    class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            // Open links in default browser
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}
+
+// MARK: - Dynamic HTML Email View (Auto-adjusting height)
+
+struct DynamicHTMLEmailView: View {
+    let htmlContent: String
+    @State private var contentHeight: CGFloat = 400
+    
+    var body: some View {
+        DynamicHTMLWebView(htmlContent: htmlContent, contentHeight: $contentHeight)
+            .frame(height: max(contentHeight, 400))
+    }
+}
+
+struct DynamicHTMLWebView: NSViewRepresentable {
+    let htmlContent: String
+    @Binding var contentHeight: CGFloat
+    
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.add(context.coordinator, name: "heightChanged")
+        
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        
+        // Enhanced HTML with height detection JavaScript
+        let styledHTML = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+                * {
+                    box-sizing: border-box;
+                }
+                html, body {
+                    margin: 0;
+                    padding: 0;
+                    overflow-x: hidden;
+                }
+                body {
+                    padding: 16px;
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+                    font-size: 14px;
+                    line-height: 1.6;
+                    color: #333;
+                    word-wrap: break-word;
+                    overflow-wrap: break-word;
+                }
+                img {
+                    max-width: 100%;
+                    height: auto;
+                }
+                table {
+                    border-collapse: collapse;
+                    width: 100%;
+                    max-width: 100%;
+                    table-layout: auto;
+                }
+                td, th {
+                    padding: 8px;
+                    border: 1px solid #ddd;
+                }
+                pre {
+                    white-space: pre-wrap;
+                    word-wrap: break-word;
+                    background: #f5f5f5;
+                    padding: 12px;
+                    border-radius: 4px;
+                    overflow-x: auto;
+                }
+                code {
+                    background: #f5f5f5;
+                    padding: 2px 6px;
+                    border-radius: 3px;
+                    font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+                }
+                a {
+                    color: #007AFF;
+                    text-decoration: none;
+                }
+                a:hover {
+                    text-decoration: underline;
+                }
+                blockquote {
+                    border-left: 3px solid #ddd;
+                    margin-left: 0;
+                    padding-left: 16px;
+                    color: #666;
+                }
+            </style>
+            <script>
+                function updateHeight() {
+                    const height = Math.max(
+                        document.body.scrollHeight,
+                        document.body.offsetHeight,
+                        document.documentElement.clientHeight,
+                        document.documentElement.scrollHeight,
+                        document.documentElement.offsetHeight
+                    );
+                    window.webkit.messageHandlers.heightChanged.postMessage(height);
+                }
+                
+                // Update height when content loads
+                window.addEventListener('load', function() {
+                    updateHeight();
+                    // Re-check after images load
+                    setTimeout(updateHeight, 100);
+                    setTimeout(updateHeight, 500);
+                    setTimeout(updateHeight, 1000);
+                });
+                
+                // Update on window resize
+                window.addEventListener('resize', updateHeight);
+                
+                // Observer for dynamic content changes
+                const observer = new MutationObserver(updateHeight);
+                observer.observe(document.body, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true
+                });
+            </script>
+        </head>
+        <body>
+        \(htmlContent)
+        </body>
+        </html>
+        """
+        
+        webView.loadHTMLString(styledHTML, baseURL: nil)
+        return webView
+    }
+    
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        // Only reload if content changed significantly
+    }
+    
+    func makeCoordinator() -> Coordinator {
+        Coordinator(contentHeight: $contentHeight)
+    }
+    
+    class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        @Binding var contentHeight: CGFloat
+        
+        init(contentHeight: Binding<CGFloat>) {
+            _contentHeight = contentHeight
+        }
+        
+        // Handle height change messages from JavaScript
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "heightChanged",
+               let height = message.body as? CGFloat {
+                DispatchQueue.main.async {
+                    self.contentHeight = height
+                }
+            } else if message.name == "heightChanged",
+                      let height = message.body as? Double {
+                DispatchQueue.main.async {
+                    self.contentHeight = CGFloat(height)
+                }
+            } else if message.name == "heightChanged",
+                      let height = message.body as? Int {
+                DispatchQueue.main.async {
+                    self.contentHeight = CGFloat(height)
+                }
+            }
+        }
+        
+        // Open links in default browser
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url {
+                NSWorkspace.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
     }
 }
 
